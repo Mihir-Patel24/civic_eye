@@ -142,6 +142,82 @@
         .search-filter input {
             flex: 1;
         }
+        .detection-details {
+            padding: 20px;
+        }
+        .detection-section {
+            margin-bottom: 20px;
+            padding: 15px;
+            background: #f8f9fa;
+            border-radius: 8px;
+            border-left: 4px solid #e74c3c;
+        }
+        .detection-section h4 {
+            margin: 0 0 10px 0;
+            color: #2c3e50;
+        }
+        .detection-section ul {
+            margin: 10px 0;
+            padding-left: 20px;
+        }
+        .detection-section li {
+            margin: 5px 0;
+            color: #7f8c8d;
+        }
+        /* Modal overlay */
+        .modal {
+            display: none;
+            position: fixed;
+            top: 0; left: 0;
+            width: 100%; height: 100%;
+            background: rgba(0,0,0,0.5);
+            z-index: 9999;
+            justify-content: center;
+            align-items: center;
+        }
+        .modal-content {
+            background: white;
+            border-radius: 12px;
+            padding: 0;
+            width: 90%;
+            max-width: 550px;
+            max-height: 80vh;
+            overflow-y: auto;
+            box-shadow: 0 10px 40px rgba(0,0,0,0.3);
+        }
+        .modal-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 20px 25px;
+            border-bottom: 1px solid #eee;
+        }
+        .modal-header h3 { margin: 0; color: #2c3e50; }
+        .modal-close {
+            background: none; border: none;
+            font-size: 1.5em; cursor: pointer;
+            color: #7f8c8d; line-height: 1;
+        }
+        .modal-close:hover { color: #e74c3c; }
+        .modal form { padding: 20px 25px; }
+        .modal .form-group { margin-bottom: 15px; }
+        .modal .form-group label { display: block; margin-bottom: 6px; font-weight: 600; }
+        .modal .form-group select {
+            width: 100%; padding: 10px;
+            border: 1px solid #ddd; border-radius: 6px;
+            font-size: 1em;
+        }
+        .modal-actions { display: flex; gap: 10px; margin-top: 20px; }
+        .btn-small {
+            padding: 5px 10px; border: none;
+            border-radius: 4px; cursor: pointer;
+            font-size: 0.85em;
+        }
+        .btn-small.btn-primary { background: #3498db; color: white; }
+        .btn-small.btn-secondary { background: #95a5a6; color: white; }
+        .status-badge.status-resolved { color: #27ae60; font-weight: 600; }
+        .status-badge.status-in_progress { color: #f39c12; font-weight: 600; }
+        .status-badge.status-submitted { color: #7f8c8d; font-weight: 600; }
     </style>
 </head>
 <body>
@@ -275,6 +351,9 @@
                                             </span>
                                             {% if complaint.fake %}
                                                 <span style="color: #e74c3c; margin-left: 5px;" title="Flagged as fake">⚠️</span>
+                                                <button class="btn-small" style="background: #e67e22; color: white; margin-left: 5px;" onclick="showDetectionDetails('{{ complaint.report_id }}')" title="View Detection Details">
+                                                    <i class="fas fa-info-circle"></i>
+                                                </button>
                                             {% endif %}
                                             <button class="btn-small btn-secondary" onclick="updateStatus('{{ complaint.report_id }}', '{{ complaint.status }}')" style="margin-left: 10px;" title="Update Status">
                                                 <i class="fas fa-edit"></i>
@@ -334,6 +413,9 @@
                                         </span>
                                         {% if report.fake %}
                                             <span class="fake-flag" title="Flagged as potentially fake">⚠️</span>
+                                            <button class="btn-small" style="background: #e67e22; color: white; margin-left: 5px;" onclick="showDetectionDetails('{{ report.report_id }}')" title="View Detection Details">
+                                                <i class="fas fa-info-circle"></i>
+                                            </button>
                                         {% endif %}
                                     </td>
                                     <td>{{ report.created_at[:10] }}</td>
@@ -362,6 +444,19 @@
             </section>
         </div>
     </main>
+
+    <!-- Detection Details Modal -->
+    <div id="detectionModal" class="modal">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h3>AI Detection Details</h3>
+                <button class="modal-close" onclick="closeDetectionModal()">&times;</button>
+            </div>
+            <div id="detection-details-content">
+                <!-- Content will be loaded dynamically -->
+            </div>
+        </div>
+    </div>
 
     <!-- Status Update Modal -->
     <div id="statusModal" class="modal">
@@ -442,15 +537,83 @@
             });
         }
 
+        function showDetectionDetails(reportId) {
+            fetch(`/api/detection_details/${reportId}`)
+                .then(response => response.json())
+                .then(data => {
+                    if (data.success) {
+                        const details = data.details;
+                        let html = '<div class="detection-details">';
+                        
+                        // AI Detection
+                        if (details.ai_detection && details.ai_detection.detected) {
+                            html += '<div class="detection-section">';
+                            html += '<h4><i class="fas fa-robot"></i> AI Image Detection</h4>';
+                            html += `<p><strong>Score:</strong> ${(details.ai_detection.score * 100).toFixed(1)}%</p>`;
+                            html += '<p><strong>Reasons:</strong></p><ul>';
+                            details.ai_detection.reasons.forEach(reason => {
+                                html += `<li>${reason}</li>`;
+                            });
+                            html += '</ul></div>';
+                        }
+                        
+                        // Content Issues
+                        if (details.content_issues && details.content_issues.length > 0) {
+                            html += '<div class="detection-section">';
+                            html += '<h4><i class="fas fa-exclamation-triangle"></i> Content Issues</h4><ul>';
+                            details.content_issues.forEach(issue => {
+                                html += `<li>${issue}</li>`;
+                            });
+                            html += '</ul></div>';
+                        }
+                        
+                        // Location & Temporal
+                        if (details.location_suspicious || details.temporal_suspicious) {
+                            html += '<div class="detection-section">';
+                            html += '<h4><i class="fas fa-map-marker-alt"></i> Location & Timing</h4><ul>';
+                            if (details.location_suspicious) {
+                                html += '<li>Location too close to recent reports</li>';
+                            }
+                            if (details.temporal_suspicious) {
+                                html += '<li>Suspicious timing pattern detected</li>';
+                            }
+                            html += '</ul></div>';
+                        }
+                        
+                        // Text Similarity
+                        if (details.text_similarity > 0.5) {
+                            html += '<div class="detection-section">';
+                            html += '<h4><i class="fas fa-copy"></i> Text Similarity</h4>';
+                            html += `<p>Similarity to recent reports: ${(details.text_similarity * 100).toFixed(1)}%</p>`;
+                            html += '</div>';
+                        }
+                        
+                        html += '</div>';
+                        
+                        document.getElementById('detection-details-content').innerHTML = html;
+                        document.getElementById('detectionModal').style.display = 'flex';
+                    } else {
+                        alert('Failed to load detection details');
+                    }
+                })
+                .catch(error => {
+                    console.error('Error:', error);
+                    alert('Failed to load detection details');
+                });
+        }
+        
+        function closeDetectionModal() {
+            document.getElementById('detectionModal').style.display = 'none';
+        }
+
         function viewReport(reportId) {
-            // Implement report viewing functionality
-            window.location.href = '/api/status/' + reportId;
+            window.open('/track?id=' + reportId, '_blank');
         }
 
         function updateStatus(reportId, currentStatus) {
             document.getElementById('modal-report-id').value = reportId;
             document.getElementById('status-select').value = currentStatus;
-            document.getElementById('statusModal').style.display = 'block';
+            document.getElementById('statusModal').style.display = 'flex';
         }
 
         function closeModal() {

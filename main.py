@@ -15,8 +15,3 @@ from storage.db import CivicDB
 db = CivicDB()
 db.create_user("authority1", "auth@civic.com", "password", "Authority User", "authority")
 
-
-
-
-
-

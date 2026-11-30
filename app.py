@@ -31,11 +31,12 @@ from utils.gps import normalize_location
 from background_tasks import task_manager
 
 def extract_gps_from_image(image_path):
-    """Extract GPS coordinates from image EXIF data"""
+    """Extract GPS coordinates from image EXIF data with enhanced metadata analysis"""
     try:
         with Image.open(image_path) as img:
             exif = img._getexif()
             if exif is not None:
+                # Check for GPS data
                 for tag, value in exif.items():
                     tag_name = ExifTags.TAGS.get(tag, tag)
                     if tag_name == 'GPSInfo':
@@ -55,9 +56,19 @@ def extract_gps_from_image(image_path):
                             if lon_ref == 'W':
                                 lon_decimal = -lon_decimal
                                 
+                            logger.info(f"GPS extracted from EXIF: {lat_decimal}, {lon_decimal}")
                             return lat_decimal, lon_decimal
-    except Exception:
-        pass
+                
+                # Log other useful EXIF data for debugging
+                software = exif.get(ExifTags.Base.Software.value, 'Unknown')
+                camera_make = exif.get(ExifTags.Base.Make.value, 'Unknown')
+                camera_model = exif.get(ExifTags.Base.Model.value, 'Unknown')
+                
+                logger.debug(f"Image metadata - Software: {software}, Camera: {camera_make} {camera_model}")
+                
+    except Exception as e:
+        logger.warning(f"Error extracting GPS from image: {e}")
+    
     return None, None
 
 
@@ -176,7 +187,7 @@ def create_app() -> Flask:
     news_monitor = NewsMonitor()
     gamification = GamificationSystem()
     # Load Groq API key from .env file
-    groq_key = " "
+    groq_key = os.getenv('GROQ_API_KEY', '').strip() or None
     writer = ComplaintWriter(api_key=groq_key)
     db = CivicDB()
     
@@ -554,9 +565,9 @@ def create_app() -> Flask:
         # Pick best guess issue type (manual > AI > NLP > unknown)
         issue_type = issue_type_manual or predicted_issue or nlp_issue or "unknown"
         
-        # Fake / duplicate detection
+        # Fake / duplicate detection with detailed feedback
         recent = [asdict(r) for r in db.list_reports(limit=50)]
-        is_fake, fake_score = fake_detector.is_fake(
+        is_fake, fake_score, detection_details = fake_detector.is_fake(
             text=text or "",
             image_path=image_path,
             latitude=latitude,
@@ -575,7 +586,7 @@ def create_app() -> Flask:
             language=language
         )
         
-        # Persist
+        # Persist with detection details
         report_id = uuid.uuid4().hex[:8]
         record = ReportRecord(
             report_id=report_id,
@@ -592,6 +603,10 @@ def create_app() -> Flask:
             username=username,
         )
         
+        # Store detection details for admin review
+        if detection_details:
+            db.save_detection_details(report_id, detection_details)
+        
         logging.getLogger(__name__).info(f"Generated report ID: {report_id}")
         save_success = db.save_report(record)
         logging.getLogger(__name__).info(f"Report save result: {save_success}")
@@ -601,9 +616,22 @@ def create_app() -> Flask:
             logging.getLogger(__name__).info(f"Report saved successfully for user: {username}")
         
         if is_fake:
-            flash(f'Report submitted but flagged for review. Complaint ID: {report_id}')
+            # Show detailed feedback to user
+            reasons = []
+            if detection_details.get("ai_detection", {}).get("detected"):
+                ai_reasons = detection_details["ai_detection"].get("reasons", [])
+                reasons.extend([f"AI Image: {r}" for r in ai_reasons])
+            if detection_details.get("content_issues"):
+                reasons.extend(detection_details["content_issues"])
+            if detection_details.get("location_suspicious"):
+                reasons.append("Location too close to recent reports")
+            if detection_details.get("text_similarity", 0) > 0.8:
+                reasons.append("Text very similar to recent reports")
+            
+            reason_text = "; ".join(reasons) if reasons else "Multiple suspicious patterns"
+            flash(f'Report flagged for review (ID: {report_id}). Reason: {reason_text}', 'warning')
         else:
-            flash(f'Report submitted successfully! Complaint ID: {report_id} (Copy this ID to track your complaint)')
+            flash(f'Report submitted successfully! ID: {report_id}', 'success')
         
         return redirect(url_for('track_page'))
     
@@ -720,10 +748,11 @@ def create_app() -> Flask:
     def api_news_issues():
         """Get civic issues from recent news and social media"""
         try:
-            # Get fresh news from background task cache
-            issues = task_manager.get_fresh_news()
+            data = request.get_json(silent=True) or {}
+            force = data.get('force_refresh', False)
+            issues = task_manager.get_fresh_news(force_refresh=force)
             return jsonify({
-                "issues": issues, 
+                "issues": issues,
                 "sources": ["news", "twitter", "reddit"],
                 "last_updated": task_manager.last_update.isoformat() if task_manager.last_update else None
             })
@@ -731,6 +760,29 @@ def create_app() -> Flask:
             logging.getLogger(__name__).error(f"News API error: {e}")
             return jsonify({"error": "failed_to_fetch_news", "issues": []}), 500
     
+    @app.route('/api/analyze_voice_text', methods=['POST'])
+    def api_analyze_voice_text():
+        """Analyze already-transcribed voice text (from Web Speech API)"""
+        data = request.get_json(silent=True) or {}
+        text = (data.get('text') or '').strip()
+        if not text:
+            return jsonify({"success": False, "error": "no_text"}), 400
+        try:
+            from ai.speech_analyzer import SpeechAnalyzer
+            analyzer = SpeechAnalyzer()
+            analysis = analyzer.analyze_speech(text)
+            return jsonify({
+                "success": True,
+                "complaint_summary": text,
+                "issue_type": analysis.get('issue_type', 'unknown'),
+                "location": analysis.get('location'),
+                "urgency": analysis.get('urgency', 'medium'),
+                "keywords": analysis.get('keywords', [])
+            })
+        except Exception as e:
+            logging.getLogger(__name__).error(f"Voice text analysis error: {e}")
+            return jsonify({"success": True, "complaint_summary": text, "issue_type": "unknown"})
+
     @app.route('/api/voice_process_async', methods=['POST'])
     def api_voice_process_async():
         """Voice processing endpoint with better error handling"""
@@ -742,30 +794,20 @@ def create_app() -> Flask:
             if not audio_file or not audio_file.filename:
                 return jsonify({"success": False, "error": "empty_audio"}), 400
             
-            # Save and convert audio file
-            temp_name = f"voice_{uuid.uuid4().hex[:8]}.wav"
+            lang_hint = (request.form.get('language') or '').strip() or None
+            
+            # Preserve original extension so Whisper handles webm/ogg/mp3/m4a/wav natively
+            orig_ext = os.path.splitext(secure_filename(audio_file.filename))[1].lower()
+            if orig_ext not in {'.wav', '.mp3', '.ogg', '.m4a', '.webm', '.mp4', '.flac'}:
+                orig_ext = '.webm'
+            temp_name = f"voice_{uuid.uuid4().hex[:8]}{orig_ext}"
             temp_path = os.path.join(upload_dir, temp_name)
             
-            # Save original file first
+            # Save uploaded audio
             audio_file.save(temp_path)
             
-            # Convert to WAV if needed
-            if not temp_path.lower().endswith('.wav'):
-                try:
-                    import pydub
-                    audio = pydub.AudioSegment.from_file(temp_path)
-                    wav_path = temp_path.replace(os.path.splitext(temp_path)[1], '.wav')
-                    audio.export(wav_path, format='wav')
-                    if os.path.exists(temp_path):
-                        os.remove(temp_path)
-                    temp_path = wav_path
-                except ImportError:
-                    logger.warning("pydub not available for audio conversion")
-                except Exception as e:
-                    logger.warning(f"Audio conversion failed: {e}")
-            
-            # Process voice
-            result = voice_processor.process_audio_file(temp_path)
+            # Process voice with Whisper AI
+            result = voice_processor.process_audio_file(temp_path, language=lang_hint)
             
             # Cleanup
             try:
@@ -786,8 +828,9 @@ def create_app() -> Flask:
                     "text": display_text,
                     "original_text": text,
                     "language": result.get('detected_language', 'unknown'),
-                    "confidence": result.get('confidence', 0.7),
+                    "confidence": result.get('confidence', 0.95),
                     "processing_time": result.get('processing_time', 1.0),
+                    "engine": result.get('engine', 'whisper'),
                     "issue_type": analysis.get('issue_type', 'unknown'),
                     "location": analysis.get('location'),
                     "urgency": analysis.get('urgency', 'medium'),
@@ -865,6 +908,29 @@ def create_app() -> Flask:
         else:
             return jsonify({"error": "update_failed"}), 500
     
+    @app.route('/api/detection_details/<report_id>')
+    def api_detection_details(report_id):
+        """Get detection details for a report"""
+        if 'user' not in session or session.get('user', {}).get('role') != 'admin':
+            return jsonify({"error": "unauthorized"}), 403
+        try:
+            details = db.get_detection_details(report_id)
+            if details:
+                return jsonify({"success": True, "details": details})
+            else:
+                return jsonify({"success": False, "error": "Details not found"})
+        except Exception as e:
+            logging.getLogger(__name__).error(f"Detection details error: {e}")
+            return jsonify({"success": False, "error": str(e)}), 500
+    
+    @app.route('/api/user_trust/<username>')
+    def api_user_trust(username):
+        """Get user trust score"""
+        if 'user' not in session or session.get('user', {}).get('role') != 'admin':
+            return jsonify({"error": "unauthorized"}), 403
+        trust_score = db.get_user_trust_score(username)
+        return jsonify({"username": username, "trust_score": trust_score})
+
     @app.route('/api/delete_complaint', methods=['POST'])
     def api_delete_complaint():
         """Admin endpoint to delete a complaint"""

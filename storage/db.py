@@ -349,6 +349,39 @@ class CivicDB:
             logging.getLogger(__name__).exception("Error getting manual points")
             return 0
     
+    def save_detection_details(self, report_id: str, details: dict) -> bool:
+        """Save detection details for admin review"""
+        if self.db is None:
+            return False
+        try:
+            doc = {
+                "report_id": report_id,
+                "detection_details": details,
+                "created_at": datetime.utcnow()
+            }
+            result = self.db.detection_details.insert_one(doc)
+            return bool(result.inserted_id)
+        except Exception:
+            logging.getLogger(__name__).exception("Error saving detection details")
+            return False
+    
+    def get_detection_details(self, report_id: str) -> Optional[dict]:
+        """Get detection details for a report"""
+        if self.db is None:
+            return None
+        try:
+            doc = self.db.detection_details.find_one({"report_id": report_id})
+            if not doc:
+                return None
+            doc.pop("_id", None)
+            # Convert datetime to string for JSON serialization
+            if "created_at" in doc and hasattr(doc["created_at"], "isoformat"):
+                doc["created_at"] = doc["created_at"].isoformat()
+            return doc.get("detection_details", doc)
+        except Exception:
+            logging.getLogger(__name__).exception("Error getting detection details")
+            return None
+
     def delete_report(self, report_id: str) -> bool:
         """Delete a report (admin only)"""
         if self.db is None or not report_id:
@@ -359,3 +392,21 @@ class CivicDB:
         except Exception:
             logging.getLogger(__name__).exception("Error deleting report")
             return False
+    
+    def get_user_trust_score(self, username: str) -> float:
+        """Calculate user trust score based on fake report history"""
+        if self.db is None or not username:
+            return 1.0  # Default trust
+        try:
+            total_reports = self.db.reports.count_documents({"username": username})
+            fake_reports = self.db.reports.count_documents({"username": username, "fake": True})
+            
+            if total_reports == 0:
+                return 1.0
+            
+            fake_ratio = fake_reports / total_reports
+            trust_score = max(0.1, 1.0 - (fake_ratio * 2))  # Penalize fake reports heavily
+            
+            return trust_score
+        except Exception:
+            return 1.0

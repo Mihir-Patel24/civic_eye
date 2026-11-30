@@ -21,6 +21,10 @@ Thumbs.db
 
 # Uploads and generated media
 uploads/
+static/images/detections/
+
+# Tooling
+.qodo/
 
 # Node (if any front-end tooling is added later)
 node_modules/

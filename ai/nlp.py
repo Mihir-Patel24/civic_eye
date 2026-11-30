@@ -19,28 +19,37 @@ class ComplaintNLPAnalyzer:
             "pothole", "road hole", "broken road", "cracked road", "damaged road",
             "road crack", "street crack", "pavement crack", "asphalt crack",
             "road damage", "street damage", "pavement damage", "surface damage",
-            "road repair", "street repair", "चर्राहा", "सड़क में गड्ढा", "खड्डा"
+            "road repair", "street repair",
+            "गड्ढा", "खड्डा", "सड़क में गड्ढा", "सड़क टूटी", "सड़क खराब",
+            "रोड में गड्ढा", "टूटी सड़क", "सड़क की मरम्मत", "चर्राहा"
         ],
         "garbage": [
             "garbage", "trash", "waste", "dump", "litter", "refuse", "rubbish",
             "dustbin", "waste bin", "garbage bin", "overflowing", "smell",
-            "stench", "dirty", "unclean", "कूड़ा", "गंदगी", "कचरा", "कूड़ादान"
+            "stench", "dirty", "unclean",
+            "कूड़ा", "गंदगी", "कचरा", "कूड़ादान", "गंदा", "सफाई नहीं",
+            "कचरा नहीं उठाया", "बदबू", "सफाई", "कूड़ा फेंका"
         ],
         "streetlight": [
             "street light", "streetlight", "lamp", "light not working", "dark",
             "lighting", "bulb", "pole light", "light pole", "broken light",
-            "dim light", "flickering", "no light", "बत्ती", "रोशनी", "लाइट"
+            "dim light", "flickering", "no light",
+            "बत्ती", "रोशनी", "लाइट", "स्ट्रीट लाइट", "बत्ती नहीं",
+            "अंधेरा", "लाइट खराब", "बल्ब फ्यूज", "रोशनी नहीं"
         ],
         "waterlogging": [
             "waterlog", "waterlogging", "water logging", "flood", "water on road", "drainage",
             "water stagnant", "overflow", "blocked drain", "water accumulation",
-            "puddle", "standing water", "सड़क पर पानी", "जल भराव", "बाढ़"
+            "puddle", "standing water",
+            "जल भराव", "पानी भरा", "बाढ़", "सड़क पर पानी", "नाली बंद",
+            "पानी जमा", "बारिश का पानी", "जलजमाव", "पानी निकासी"
         ],
         "encroachment": [
             "encroach", "encroachment", "illegal construction", "hawker",
             "unauthorized structure", "illegal building", "blocking road",
             "footpath blocked", "unauthorized vendor", "illegal occupation",
-            "अतिक्रमण", "अवैध निर्माण", "रास्ता रोकना"
+            "अतिक्रमण", "अवैध निर्माण", "रास्ता रोकना", "अवैध कब्जा",
+            "फुटपाथ बंद", "दुकान रास्ते पर", "अवैध दुकान"
         ]
     }
     

@@ -48,17 +48,21 @@ class BackgroundTaskManager:
             # Wait 30 minutes before next update
             time.sleep(1800)  # 30 minutes
     
-    def get_fresh_news(self):
+    def get_fresh_news(self, force_refresh=False):
         """Get fresh news data"""
-        if not self.news_cache or not self.last_update:
-            # First time or no cache, get data immediately
+        from datetime import timedelta
+        cache_stale = (
+            not self.news_cache
+            or not self.last_update
+            or (datetime.now() - self.last_update) > timedelta(minutes=5)
+        )
+        if force_refresh or cache_stale:
             try:
                 self.news_cache = self.news_monitor.generate_complaints_from_news()
                 self.last_update = datetime.now()
             except Exception as e:
                 logger.error(f"Error getting fresh news: {e}")
                 return []
-        
         return self.news_cache
 
 # Global instance

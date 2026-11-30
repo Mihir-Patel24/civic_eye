@@ -306,17 +306,20 @@
                 this.disabled = true;
                 
                 try {
-                    const resp = await fetch('/api/news_issues', { method: 'POST' });
+                    const resp = await fetch('/api/news_issues', {
+                        method: 'POST',
+                        headers: {'Content-Type': 'application/json'},
+                        body: JSON.stringify({force_refresh: true})
+                    });
                     const data = await resp.json();
                     
                     if (data.issues && data.issues.length > 0) {
-                        const issue = data.issues[0]; // Use first issue
+                        const issue = data.issues[0];
                         document.getElementById('description').value = issue.description;
                         const issueSelect = document.getElementById('issue_type');
-                        if (issueSelect) {
-                            issueSelect.value = issue.issue_type;
-                        }
-                        alert(`Auto-detected issue from news: ${issue.title || 'Civic Issue'}`);
+                        if (issueSelect) issueSelect.value = issue.issue_type;
+                        const updated = data.last_updated ? new Date(data.last_updated).toLocaleTimeString() : 'now';
+                        alert(`Auto-detected issue from news (updated: ${updated}):\n${issue.title || 'Civic Issue'}`);
                     } else {
                         alert('No civic issues found in recent news. Try again later.');
                     }

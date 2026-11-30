@@ -1,61 +1,164 @@
 import logging
 import speech_recognition as sr
-from typing import Dict
+from typing import Dict, Optional
 import time
 import os
 from .speech_analyzer import SpeechAnalyzer
 
 logger = logging.getLogger(__name__)
 
+
 class VoiceProcessor:
-    """Hybrid voice processor - tries real recognition, falls back to smart demo"""
-    
+    """Whisper-first voice processor with SpeechRecognition & smart fallback."""
+
     def __init__(self):
         self.recognizer = sr.Recognizer()
         self.recognizer.energy_threshold = 300
         self.recognizer.dynamic_energy_threshold = True
         self.analyzer = SpeechAnalyzer()
-        logger.info("Hybrid VoiceProcessor with Speech Analysis initialized")
-    
-    def process_audio_file(self, audio_path: str) -> Dict[str, str]:
-        """Process MP3, WAV, and other audio formats"""
+        self._openai_client = None
+        self._groq_client = None
+        logger.info("Whisper-enabled VoiceProcessor with Speech Analysis initialized")
+
+    def _get_openai_client(self):
+        if self._openai_client is not None:
+            return self._openai_client
+        api_key = os.getenv("OPENAI_API_KEY", "").strip()
+        if not api_key:
+            return None
+        try:
+            from openai import OpenAI
+            self._openai_client = OpenAI(api_key=api_key)
+            return self._openai_client
+        except Exception as e:
+            logger.warning(f"Failed to initialize OpenAI client for Whisper: {e}")
+            return None
+
+    def _get_groq_client(self):
+        if self._groq_client is not None:
+            return self._groq_client
+        api_key = os.getenv("GROQ_API_KEY", "").strip()
+        if not api_key:
+            return None
+        try:
+            from groq import Groq
+            self._groq_client = Groq(api_key=api_key)
+            return self._groq_client
+        except Exception as e:
+            logger.warning(f"Failed to initialize Groq client for Whisper: {e}")
+            return None
+
+    def _transcribe_with_whisper(self, audio_path: str, language: Optional[str] = None) -> Optional[Dict]:
+        """Transcribe audio using OpenAI Whisper (or Groq Whisper if configured)."""
+        lang_code = None
+        if language:
+            lang_code = language.split("-")[0].lower().strip() or None
+
+        # 1. Try OpenAI Whisper (whisper-1)
+        client = self._get_openai_client()
+        if client:
+            try:
+                with open(audio_path, "rb") as audio_file:
+                    kwargs = {
+                        "model": os.getenv("WHISPER_MODEL", "whisper-1"),
+                        "file": audio_file,
+                        "response_format": "verbose_json",
+                    }
+                    if lang_code:
+                        kwargs["language"] = lang_code
+                    resp = client.audio.transcriptions.create(**kwargs)
+                text = (getattr(resp, "text", None) or "").strip()
+                detected_lang = getattr(resp, "language", None) or lang_code or "unknown"
+                if text:
+                    return {
+                        "text": text,
+                        "language": detected_lang,
+                        "engine": "openai-whisper",
+                    }
+            except Exception as e:
+                logger.warning(f"OpenAI Whisper transcription failed: {e}")
+
+        # 2. Try Groq Whisper (whisper-large-v3-turbo)
+        groq_client = self._get_groq_client()
+        if groq_client:
+            try:
+                with open(audio_path, "rb") as audio_file:
+                    kwargs = {
+                        "model": "whisper-large-v3-turbo",
+                        "file": audio_file,
+                        "response_format": "verbose_json",
+                    }
+                    if lang_code:
+                        kwargs["language"] = lang_code
+                    resp = groq_client.audio.transcriptions.create(**kwargs)
+                text = (getattr(resp, "text", None) or "").strip()
+                detected_lang = getattr(resp, "language", None) or lang_code or "unknown"
+                if text:
+                    return {
+                        "text": text,
+                        "language": detected_lang,
+                        "engine": "groq-whisper",
+                    }
+            except Exception as e:
+                logger.warning(f"Groq Whisper transcription failed: {e}")
+
+        return None
+
+    def process_audio_file(self, audio_path: str, language: Optional[str] = None) -> Dict[str, str]:
+        """Process audio formats using Whisper AI with SpeechRecognition fallback."""
         try:
             start_time = time.time()
-            
+
             if not os.path.exists(audio_path):
                 return self._smart_fallback(audio_path, time.time() - start_time)
-            
+
             logger.info(f"Processing audio file: {audio_path} (format: {os.path.splitext(audio_path)[1]})")
-            
-            # Try real recognition (supports MP3, WAV, FLAC)
+
+            # 1. Primary: Whisper AI transcription (multilingual Indian + English)
+            whisper_res = self._transcribe_with_whisper(audio_path, language=language)
+            if whisper_res and whisper_res.get("text"):
+                text = whisper_res["text"]
+                processing_time = time.time() - start_time
+                detected_lang = whisper_res.get("language", "unknown")
+                logger.info(f"Whisper ({whisper_res['engine']}) recognized [{detected_lang}]: '{text}'")
+                analysis = self.analyzer.analyze_speech(text)
+                return {
+                    "original_text": text,
+                    "detected_language": detected_lang,
+                    "english_text": text,
+                    "confidence": 0.95,
+                    "processing_time": processing_time,
+                    "analysis": analysis,
+                    "engine": whisper_res["engine"],
+                }
+
+            # 2. Secondary: Google SpeechRecognition fallback
             try:
                 with sr.AudioFile(audio_path) as source:
                     self.recognizer.adjust_for_ambient_noise(source, duration=0.5)
                     audio = self.recognizer.record(source)
-                
-                # Quick attempt at recognition
-                text = self.recognizer.recognize_google(audio, language='en-US')
+
+                sr_lang = language or 'en-IN'
+                text = self.recognizer.recognize_google(audio, language=sr_lang)
                 if text and len(text.strip()) > 2:
                     processing_time = time.time() - start_time
-                    logger.info(f"Real recognition: '{text}'")
-                    
-                    # Analyze speech for features
+                    logger.info(f"SpeechRecognition fallback: '{text}'")
                     analysis = self.analyzer.analyze_speech(text.strip())
-                    
                     return {
                         "original_text": text.strip(),
-                        "detected_language": "english",
+                        "detected_language": sr_lang.split("-")[0],
                         "english_text": text.strip(),
-                        "confidence": 0.9,
+                        "confidence": 0.85,
                         "processing_time": processing_time,
-                        "analysis": analysis
+                        "analysis": analysis,
+                        "engine": "google-sr",
                     }
             except Exception as e:
-                logger.debug(f"Real recognition failed: {e}")
-            
-            # Fallback to smart demo
+                logger.debug(f"SpeechRecognition fallback failed: {e}")
+
+            # 3. Final fallback
             return self._smart_fallback(audio_path, time.time() - start_time)
-            
+
         except Exception as e:
             logger.error(f"Voice processing error: {e}")
             return self._smart_fallback(audio_path, 1.0)
