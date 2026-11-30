@@ -1,0 +1,38 @@
+services:
+  mongo:
+    image: mongo:7
+    restart: unless-stopped
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongo_data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--eval", "db.adminCommand('ping')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  web:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "5000:5000"
+    depends_on:
+      mongo:
+        condition: service_healthy
+    environment:
+      PORT: "5000"
+      MONGODB_URI: "mongodb://mongo:27017"
+      MONGODB_DB: "civic_eye"
+      SESSION_SECRET: "civic-eye-public-demo-secret"
+      JWT_SECRET_KEY: "civic-eye-public-jwt-secret"
+      # Optional AI API keys (app runs with local/fallback engines if left empty)
+      OPENAI_API_KEY: "${OPENAI_API_KEY:-}"
+      GROQ_API_KEY: "${GROQ_API_KEY:-}"
+      NEWS_API_KEY: "${NEWS_API_KEY:-}"
+    volumes:
+      - uploads_data:/app/uploads
+
+volumes:
+  mongo_data:
+  uploads_data:

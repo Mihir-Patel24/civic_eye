@@ -1,0 +1,13 @@
+.git
+.gitignore
+.env
+.env.*
+*.log
+__pycache__/
+*.pyc
+.qodo/
+uploads/
+static/images/detections/
+.venv/
+venv/
+env/

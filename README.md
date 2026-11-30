@@ -38,6 +38,17 @@
 
 ## Quick Setup
 
+### Option 1: One-Command Docker Setup (No API Keys Required)
+```bash
+git clone https://github.com/Mihir-Patel24/civic_eye.git
+cd civic_eye
+docker compose up --build
+```
+Then open `http://localhost:5000` in your browser.  
+*(Includes a local MongoDB 7 container and runs out-of-the-box without any `.env` or API keys. Optional `OPENAI_API_KEY` / `GROQ_API_KEY` can be passed via environment variables if desired.)*
+
+### Option 2: Local Python Setup
+
 1. **Clone the repository**
    ```bash
    git clone https://github.com/Mihir-Patel24/civic_eye.git
@@ -46,18 +57,11 @@
 
 2. **Install dependencies**
    ```bash
-   pip install -r pyproject.toml # or uv sync / pip install flask pymongo openai groq ultralytics pillow scikit-learn python-dotenv passlib flask-cors flask-jwt-extended speechrecognition
+   pip install -r requirements.txt
    ```
 
 3. **Configure environment variables (`.env`)**
-   ```env
-   MONGODB_URI=your_mongodb_connection_string
-   MONGODB_DB=civic_eye
-   OPENAI_API_KEY=your_openai_api_key
-   GROQ_API_KEY=your_groq_api_key
-   SESSION_SECRET=your_session_secret
-   JWT_SECRET_KEY=your_jwt_secret
-   ```
+   See `.env.example` for optional keys.
 
 4. **Run the application**
    ```bash
